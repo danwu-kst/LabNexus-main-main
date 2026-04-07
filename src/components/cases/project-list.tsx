@@ -58,6 +58,11 @@ const ProjectList: React.FC<ProjectListProps> = ({
   const [dateFilter, setDateFilter] = useState<{ start: string; end: string }>({ start: '', end: '' });
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [internalItemsPerPage, setInternalItemsPerPage] = useState<number | undefined>(25);
+
+  const effectiveItemsPerPage = limit !== undefined ? limit : internalItemsPerPage;
+  const setEffectiveItemsPerPage = setLimit || setInternalItemsPerPage;
 
   useEffect(() => {
     setMounted(true);
@@ -296,6 +301,22 @@ const ProjectList: React.FC<ProjectListProps> = ({
 
   }, [projects, searchTerm, globalTesters, selectedStatuses, allStatuses, testItemSearch, dateFilter, sortConfig, selectedDepartments, selectedCreators]);
 
+  // Reset page to 1 when filters or sorting change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, globalTesters, selectedStatuses, testItemSearch, dateFilter, sortConfig, selectedDepartments, selectedCreators, effectiveItemsPerPage]);
+
+  const paginatedProjects = useMemo(() => {
+    if (effectiveItemsPerPage === undefined) return filteredAndSortedProjects;
+    const startIndex = (currentPage - 1) * effectiveItemsPerPage;
+    return filteredAndSortedProjects.slice(startIndex, startIndex + effectiveItemsPerPage);
+  }, [filteredAndSortedProjects, currentPage, effectiveItemsPerPage]);
+
+  const totalPages = useMemo(() => {
+    if (effectiveItemsPerPage === undefined || filteredAndSortedProjects.length === 0) return 1;
+    return Math.ceil(filteredAndSortedProjects.length / effectiveItemsPerPage);
+  }, [filteredAndSortedProjects, effectiveItemsPerPage]);
+
   const [form, setForm] = useState<Partial<ProjectData>>({});
 
   const openModal = (p?: ProjectData) => {
@@ -518,12 +539,12 @@ const ProjectList: React.FC<ProjectListProps> = ({
 
 
   const handleExportExcel = () => {
-    if (!projects || projects.length === 0) {
-        toast({ title: '無資料', description: '目前沒有案件資料可供匯出。', variant: 'destructive'});
+    if (!filteredAndSortedProjects || filteredAndSortedProjects.length === 0) {
+        toast({ title: '無資料', description: '目前沒有符合篩選條件的案件資料可供匯出。', variant: 'destructive'});
         return;
     }
     
-    const dataToExport = projects.map(p => ({
+    const dataToExport = filteredAndSortedProjects.map(p => ({
         '名稱': p.name || '',
         '狀態': p.status,
         '送樣單位': p.department || '',
@@ -786,22 +807,22 @@ const ProjectList: React.FC<ProjectListProps> = ({
                 清空所有資料 (測試用)
             </ActionButton>
             )}
-            {setLimit && <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2">
               <label htmlFor="limit-select" className="text-xs font-bold text-slate-500 shrink-0">顯示筆數:</label>
               <select
                 id="limit-select"
-                value={limit === undefined ? 'all' : limit}
+                value={effectiveItemsPerPage === undefined ? 'all' : effectiveItemsPerPage}
                 onChange={e => {
                     const val = e.target.value;
-                    if(setLimit) setLimit(val === 'all' ? undefined : Number(val));
+                    setEffectiveItemsPerPage(val === 'all' ? undefined : Number(val));
                 }}
                 className="bg-slate-50 border border-slate-100 rounded-xl px-3 py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
               >
-                <option value={25}>25</option>
-                <option value={50}>50</option>
+                <option value={25}>25 筆</option>
+                <option value={50}>50 筆</option>
                 <option value="all">全部</option>
               </select>
-            </div>}
+            </div>
           </div>
         </div>
 
@@ -980,7 +1001,7 @@ const ProjectList: React.FC<ProjectListProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50">
-              {filteredAndSortedProjects.map(p => {
+              {paginatedProjects.map(p => {
                 const isDelayed = p.status === '延遲中';
                 const noteForProject = p.workOrderId ? notesMap.get(p.workOrderId) : undefined;
                 
@@ -1104,6 +1125,64 @@ const ProjectList: React.FC<ProjectListProps> = ({
             </tbody>
           </table>
         </div>
+        
+        {/* Pagination Controls */}
+        {effectiveItemsPerPage !== undefined && filteredAndSortedProjects.length > effectiveItemsPerPage && (
+          <div className="px-8 py-6 bg-slate-50/50 border-t border-slate-100 flex items-center justify-between">
+            <p className="text-xs font-bold text-slate-400">
+              顯示第 <span className="text-slate-800">{(currentPage - 1) * effectiveItemsPerPage + 1}</span> 至 <span className="text-slate-800">{Math.min(currentPage * effectiveItemsPerPage, filteredAndSortedProjects.length)}</span> 筆資料 (共 <span className="text-slate-800">{filteredAndSortedProjects.length}</span> 筆)
+            </p>
+            <div className="flex items-center gap-1">
+              <Button 
+                variant="outline" 
+                size="sm" 
+                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
+                disabled={currentPage === 1}
+                className="rounded-xl h-9 px-3 border-slate-200 text-slate-600 hover:bg-white disabled:opacity-40"
+              >
+                上一頁
+              </Button>
+              
+              <div className="flex items-center gap-1 mx-2">
+                {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
+                  let pageNum = i + 1;
+                  if (totalPages > 5) {
+                    if (currentPage > 3) {
+                      pageNum = currentPage - 3 + i + 1;
+                      if (pageNum > totalPages) pageNum = totalPages - 4 + i;
+                    }
+                  }
+                  if (pageNum > totalPages) return null;
+
+                  return (
+                    <Button
+                      key={pageNum}
+                      variant={currentPage === pageNum ? "default" : "outline"}
+                      size="sm"
+                      onClick={() => setCurrentPage(pageNum)}
+                      className={cn(
+                        "w-9 h-9 p-0 rounded-xl border-slate-200 transition-all font-black text-xs",
+                        currentPage === pageNum ? "bg-blue-600 text-white shadow-lg shadow-blue-100 border-transparent scale-110" : "text-slate-600 hover:bg-white hover:text-blue-600 hover:border-blue-200"
+                      )}
+                    >
+                      {pageNum}
+                    </Button>
+                  );
+                })}
+              </div>
+
+              <Button 
+                variant="outline" 
+                size="sm" 
+                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
+                disabled={currentPage === totalPages}
+                className="rounded-xl h-9 px-3 border-slate-200 text-slate-600 hover:bg-white disabled:opacity-40"
+              >
+                下一頁
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
 
       {showAddModal && (
